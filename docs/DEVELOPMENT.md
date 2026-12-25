@@ -1,30 +1,28 @@
-# Разработка и настройка
+# Development and configuration
 
-[Главная](../README.md) · [HTTP API](API.md) · [Архитектура](../ARCHITECTURE.md)
+[Project overview](../README.md) · [HTTP API](API.md) · [Architecture](../ARCHITECTURE.md)
 
-## Сборка из исходников
+## Build from source
 
 ```bash
 docker compose -f compose.yaml up -d --build
 ```
 
-Указание файла позволяет пересобрать код даже внутри распакованного релиза.
-При работе с готовой сборкой в ZIP Compose автоматически использует `compose.override.yaml`
-и каталог `app/`. Для остановки проекта, запущенного с `-f compose.yaml`,
-используйте `docker compose -f compose.yaml down`.
+Specifying `compose.yaml` selects the source Dockerfile even inside an extracted release. Without that flag, the release uses `compose.override.yaml` and the compiled application in `app/`. To stop the source build, run `docker compose -f compose.yaml down`.
 
-Для настройки скопируйте [пример](../.env.example) в `.env` в корне репозитория.
-Порт задаёт `MARKKET_PORT`. Пример значения — `8088`. Значение `MARKKET_DEMO=false`
-отключает добавление демонстрационных данных в пустую БД. Существующие данные
-сохраняются. Пароль `POSTGRES_PASSWORD` задают до инициализации тома PostgreSQL.
-База и Redis доступны внутри сети Compose. Из контейнеров на хост опубликован
-только порт приложения на 127.0.0.1.
+Copy [the example configuration](../.env.example) to `.env` in the project root to override local defaults.
 
-## Перед обновлением существующей базы
+| Variable | Effect |
+| --- | --- |
+| `MARKKET_PORT` | Change the host port from 8080 to another port, such as 8088. |
+| `MARKKET_DEMO` | Set to `false` to skip demo data when initializing an empty database. Existing data stays intact. |
+| `POSTGRES_PASSWORD` | Set a local database password before initializing the PostgreSQL volume. |
 
-При запуске API автоматически выполняются миграции. Миграция
-`20261225145548_MarketplaceQueryIndexes` добавляет уникальные индексы на
-`lower("Email")` и `lower("UserName")`. Перед обновлением проверьте базу.
+PostgreSQL and Redis communicate over the internal Compose network. Only the application port is published to the host, on `127.0.0.1`.
+
+## Upgrading an existing database
+
+The API applies migrations at startup. Migration `20261225145548_MarketplaceQueryIndexes` creates unique indexes on `lower("Email")` and `lower("UserName")`. Check an existing database for duplicates before upgrading.
 
 ```sql
 SELECT lower("Email"), count(*) FROM "Users"
@@ -34,14 +32,11 @@ SELECT lower("UserName"), count(*) FROM "Users"
 GROUP BY lower("UserName") HAVING count(*) > 1;
 ```
 
-Если запросы вернули строки, согласуйте исправление данных до запуска.
-Миграция остановится при конфликте и не будет объединять или удалять аккаунты.
-Для большой базы запланируйте окно обновления, поскольку построение индексов
-может блокировать запись. На пустой базе ручная подготовка не нужна.
+If either query returns rows, resolve the conflicts before starting the API. The migration stops on duplicates and leaves the accounts intact. Schedule a maintenance window for large databases because index creation can block writes. A new database needs no manual preparation.
 
-## API без Docker Compose
+## Run the API without Compose
 
-Запустите PostgreSQL и Redis, затем задайте строку подключения через переменные окружения:
+Start PostgreSQL and Redis locally. Adjust the connection strings to match those services. The following example uses Bash and the .NET 9 SDK.
 
 ```bash
 export ASPNETCORE_ENVIRONMENT=Development
@@ -51,42 +46,30 @@ dotnet restore Markket.csproj
 dotnet run --project Markket.csproj
 ```
 
-По умолчанию API запускается на `http://localhost:5208`. Примеры запросов находятся в [Markket.http](../Markket.http).
+The default profile listens on `http://localhost:5208`. To populate an empty database, set `Demo__Enabled=true` in Development before startup. See the [sample requests](../Markket.http) and [Vite setup guide](../frontend/README.md).
 
-Для разработки интерфейса используйте [Vite](../frontend/README.md).
-Чтобы заполнить пустую базу при локальном запуске, задайте `Demo__Enabled=true` в Development.
+To create a new migration after changing the EF Core model, install the matching `dotnet-ef` tool and run `dotnet ef migrations add MigrationName`.
 
-## Настройка email в Production
+## Production email delivery
 
-Для внешнего развёртывания нужны HTTPS, отдельная конфигурация Production и собственные секреты.
-Не публикуйте демонстрационные аккаунты и журналы Development.
-
-Production не выводит проверочные коды в лог. Настройте SMTP через переменные окружения:
+Use HTTPS, the Production environment and private credentials for external deployments. Keep demo accounts and development logs local. Production sends email codes through SMTP and never logs them.
 
 ```text
 Email__Provider=Smtp
 Email__FromAddress=no-reply@example.com
-Email__FromName=Mini Marketplace
+Email__FromName=Markket
 Email__SmtpHost=smtp.example.com
 Email__SmtpPort=587
 Email__SmtpUser=user
-Email__SmtpPassword=password
+Email__SmtpPassword=replace-with-a-secret
 Email__EnableSsl=true
 ```
 
-Если SMTP не настроен, endpoint отправки кода вернёт `503 Service Unavailable`, не раскрывая код пользователю.
+If email delivery is unavailable, the code request returns `503 Service Unavailable` without revealing the code.
 
-## Миграции
+## Build and test
 
-Приложение применяет migrations автоматически при старте. Для ручной сборки новой миграции:
-
-```bash
-dotnet ef migrations add MigrationName
-```
-
-## Проверки
-
-Нужны Bash, Docker, .NET 9 SDK и Node.js 22 с npm.
+Install Bash, Docker, the .NET 9 SDK and Node.js 22 with npm.
 
 ```bash
 dotnet build Markket.csproj -c Release -warnaserror
@@ -94,27 +77,19 @@ dotnet build Markket.csproj -c Release -warnaserror
 bash tests/integration.sh --no-build
 ```
 
-Скрипт создаёт временные PostgreSQL и Redis на свободных портах localhost,
-публикует API во временный каталог и проверяет его по HTTP. После завершения
-скрипт удаляет эти контейнеры и каталог. Запущенный Docker Compose и локальный
-`.env` не нужны. Для отдельного прогона API достаточно `bash tests/integration.sh`.
-Если `frontend/dist` собран, тест дополнительно проверяет раздачу сайта.
+The integration script starts temporary PostgreSQL and Redis containers on free loopback ports, publishes the API to a temporary directory and tests it over HTTP. It removes those containers and the temporary directory on exit. It works independently of your running Compose stack and local `.env` file.
 
-## Релиз
+For an API-only run, use `bash tests/integration.sh`. If `frontend/dist` exists, the suite also checks that the server delivers the client bundle.
 
-На Linux с Bash, .NET 9 SDK, Node.js 22, npm, zip, unzip, curl и Docker Compose выполните
+## Create and verify a release
+
+On Linux, add Docker Compose, zip, unzip and curl to the tools listed above.
 
 ```bash
 bash scripts/release.sh
 bash tests/release.sh
 ```
 
-Первый скрипт собирает `release/Markket.zip` из отдельной копии исходников.
-Второй распаковывает этот ZIP, запускает временный проект Compose и проверяет
-страницу, JS-бандл, каталог и оба демоаккаунта. Затем он удаляет только свой проект и его тома.
+The packaging script builds `release/Markket.zip` from an isolated copy of the source. The release test extracts that archive, starts a temporary Compose project and checks the HTML page, JavaScript bundle, product catalog and both demo accounts. It removes its own containers and volumes afterward.
 
-[GitHub Actions](../.github/workflows/backend.yml) запускает проверки при изменениях
-в ветках `main`, `Backend`, `master` и при ручном запуске. Архив доступен
-в артефактах сборки. При отправке тега вида `v1.0.0` отдельное задание создаёт
-GitHub Release и прикрепляет проверенный `Markket.zip`. Используйте новый тег
-для каждой версии.
+[GitHub Actions](../.github/workflows/backend.yml) runs on pushes and pull requests to `main`, `Backend` and `master`, on version tags and on manual dispatch. Each successful build exposes the ZIP as a workflow artifact. A version tag such as `v1.0.1` also publishes the tested archive as a GitHub Release. Use a new tag for each version.

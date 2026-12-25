@@ -77,19 +77,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat > "$RUNNER_TEMP/markket-notes.md" <<'EOF'
-          **[Скачать Markket.zip](https://github.com/iptmaz7/MarketPlace/releases/latest/download/Markket.zip)** — готовое приложение и исходный код.
+          printf '**[Download Markket.zip](https://github.com/iptmaz7/MarketPlace/releases/download/%s/Markket.zip)**\n' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/markket-notes.md"
+          cat >> "$RUNNER_TEMP/markket-notes.md" <<'EOF'
 
-          Распакуйте архив. Откройте папку с `compose.yaml` и запустите Docker Compose.
+          This release includes the compiled React client, ASP.NET Core API, full source code and English documentation. You only need Docker with Docker Compose to run it locally.
+
+          Extract the ZIP, open a terminal in the folder containing `compose.yaml` and run the following command.
 
           ```bash
           docker compose up -d --build
           ```
 
-          Откройте [магазин](http://localhost:8080) или [Swagger UI](http://localhost:8080/swagger).
-          Демоаккаунты — `buyer@markket.test` и `seller@markket.test`. Пароль для обоих — `MarkketDemo!`.
-
-          **English** · Download Markket.zip, extract it and run the command above. The bundle includes the React app, ASP.NET Core API and source code. Only Docker Compose is required for local use.
+          Visit the [storefront](http://localhost:8080) or [Swagger UI](http://localhost:8080/swagger). Sign in as `buyer@markket.test` or `seller@markket.test` with the local demo password `MarkketDemo!`.
           EOF
           gh release create "$GITHUB_REF_NAME" Markket.zip \
             --repo "$GITHUB_REPOSITORY" \

@@ -1,13 +1,12 @@
 # Markket Web
 
-[Главная](../README.md) · [HTTP API](../docs/API.md)
+[Project overview](../README.md) · [HTTP API](../docs/API.md) · [Development guide](../docs/DEVELOPMENT.md)
 
-Клиент на React 19 и Vite 8. В готовой сборке файлы сайта раздаёт ASP.NET Core.
-Отдельный сервер Vite нужен только для разработки интерфейса.
+The storefront and seller workspace use React 19 and Vite 8. ASP.NET Core serves the compiled client in the release bundle. Use the Vite development server for hot reloading while editing the UI.
 
-## Запуск с горячей перезагрузкой
+## Run the development server
 
-В корне проекта запустите `docker compose up -d --build`. Затем откройте второй терминал.
+Start the backend stack from the repository root with `docker compose up -d --build`. Open a second terminal and run the following commands with Node.js 22 and npm installed.
 
 ```bash
 cd frontend
@@ -15,20 +14,29 @@ npm ci
 npm run dev
 ```
 
-Откройте [localhost:5173](http://localhost:5173). Vite направляет запросы
-`/api` и `/uploads` на `http://127.0.0.1:8080`. Если API запущен отдельно
-через `dotnet run`, укажите его адрес при запуске Vite.
+Open [localhost:5173](http://localhost:5173). Vite proxies `/api` and `/uploads` to `http://127.0.0.1:8080`. This keeps the storefront and API on the same origin from the browser's perspective.
+
+If you run the API separately with `dotnet run`, point Vite at the API's development port.
 
 ```bash
 API_TARGET=http://127.0.0.1:5208 npm run dev
 ```
 
-## Навигация по коду
+## Code map
 
-- [App.jsx](src/App.jsx) управляет сеансом и открытыми окнами.
-- [api.js](src/api.js) отправляет HTTP-запросы и обрабатывает ошибки API.
-- [usePagedList.js](src/hooks/usePagedList.js) загружает страницы каталога и отзывов.
-- [usePurchases.js](src/hooks/usePurchases.js) синхронизирует корзину и историю заказов.
-- [SellerStudio.jsx](src/pages/SellerStudio.jsx) отвечает за управление товарами и изображениями.
+| File | Responsibility |
+| --- | --- |
+| [App.jsx](src/App.jsx) | Restores the current session and coordinates dialogs and actions after login. |
+| [api.js](src/api.js) | Sends HTTP requests and extracts messages from API errors. |
+| [usePagedList.js](src/hooks/usePagedList.js) | Loads catalog and review pages and cancels stale requests. |
+| [usePurchases.js](src/hooks/usePurchases.js) | Keeps the cart and order history in sync with the API. |
+| [SellerStudio.jsx](src/pages/SellerStudio.jsx) | Manages product listings, prices and image uploads. |
 
-`npm run lint` проверяет код. `npm run build` собирает статические файлы в `dist/`.
+## Check and build
+
+```bash
+npm run lint -- --deny-warnings
+npm run build
+```
+
+Vite writes the production files to `dist/`. The [release script](../scripts/release.sh) packages these files with the API under `app/wwwroot/`.

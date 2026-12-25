@@ -1,61 +1,64 @@
 # HTTP API
 
-[Главная](../README.md) · [Примеры HTTP-запросов](../Markket.http) · [Swagger UI](http://localhost:8080/swagger)
+[Project overview](../README.md) · [HTTP request examples](../Markket.http) · [Swagger UI](http://localhost:8080/swagger)
 
-При запуске через Compose базовый адрес — `http://localhost:8080`.
-При запуске через `dotnet run` по умолчанию используется порт 5208.
-После регистрации или входа сохраняйте cookie `Marketplace.Auth` между запросами.
-В режиме Development схема доступна по пути `/openapi/v1.json`.
+Docker Compose exposes the API at `http://localhost:8080`. The default `dotnet run` profile uses port 5208. In Development, the OpenAPI document is available at `/openapi/v1.json`.
 
 ```bash
 curl 'http://localhost:8080/api/products?category=1&pageSize=4'
 ```
 
+## Accounts and sessions
 
-## Авторизация
+Registration has three steps. Request a code, verify it and pass the returned `registrationToken` to the registration endpoint. Set `role` to `0` for a buyer or `1` for a seller. After registration or login, send the `Marketplace.Auth` cookie with subsequent requests.
 
-- `POST /api/registration/send-code`
-- `POST /api/registration/verify-code`
-- `POST /api/registration/register`
-- `POST /api/login`
-- `GET /api/login/me` — текущий пользователь по cookie, без сеанса возвращает 401
-- `POST /api/login/logout`
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/api/registration/send-code` | Request a six-digit email code. |
+| POST | `/api/registration/verify-code` | Exchange a valid code for a registration token. |
+| POST | `/api/registration/register` | Create an account and start a session. |
+| POST | `/api/login` | Sign in with an email address and password. |
+| GET | `/api/login/me` | Return the current user or HTTP 401 if the session is missing. |
+| POST | `/api/login/logout` | End the session. |
 
-В запросе регистрации `role: 0` создаёт покупателя, `role: 1` — продавца.
+## Products
 
-## Товары
+| Method | Path | Access |
+| --- | --- | --- |
+| GET | `/api/products` | Public, paginated catalog |
+| GET | `/api/products/{id}` | Public, single listing |
+| POST | `/api/products` | Sellers |
+| PUT | `/api/products/{id}` | Listing owner |
+| DELETE | `/api/products/{id}` | Listing owner |
+| POST | `/api/products/{id}/image` | Listing owner, multipart form field `image` |
 
-- `GET /api/products?search=&category=&minPrice=&maxPrice=&page=1&pageSize=20`
-- `GET /api/products/{id}`
-- `POST /api/products` — продавец
-- `PUT /api/products/{id}` — владелец товара
-- `DELETE /api/products/{id}` — владелец товара
-- `POST /api/products/{id}/image` — владелец товара
+The catalog supports `search`, `category`, `minPrice`, `maxPrice`, `authorId`, `page` and `pageSize`. Repeat `ids` to request up to 100 specific products. Search matches names and descriptions case-insensitively. The default page size is 20 and the maximum is 100.
 
-Поиск охватывает название и описание без учёта регистра. Дополнительные
-фильтры — `authorId` и повторяемый параметр `ids` (до 100 идентификаторов).
-Ответы содержат `averageRating` и `reviewCount`. В цене допускаются не более
-двух знаков после запятой.
+Each product includes `averageRating` and `reviewCount`. Prices accept up to two decimal places. Category values are `0` Other, `1` Electronics, `2` Clothing, `3` Home, `4` Beauty and `5` Accessories.
 
-Тип товара передаётся в поле `category`: `0` — Other, `1` — Electronics, `2` — Clothing, `3` — Home, `4` — Beauty, `5` — Accessories.
+## Reviews
 
-## Отзывы
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/reviews` | List reviews with optional `productId`, `rating`, `page` and `pageSize` filters. |
+| GET | `/api/reviews/{id}` | Read one review. |
+| POST | `/api/reviews` | Create a review with `productId`, `rating` and `comment`. |
+| PUT | `/api/reviews/{id}` | Update your own rating and comment. |
+| DELETE | `/api/reviews/{id}` | Delete your own review. |
+| GET | `/api/products/{productId}/reviews` | List reviews for a product. |
+| GET | `/api/products/{productId}/rating` | Get the average rating and review count. |
 
-- `GET /api/reviews?productId=&rating=&page=1&pageSize=20`
-- `GET /api/reviews/{id}`
-- `POST /api/reviews`
-- `PUT /api/reviews/{id}` — автор
-- `DELETE /api/reviews/{id}` — автор
-- `GET /api/products/{productId}/reviews`
-- `GET /api/products/{productId}/rating`
+Writing a review requires a session. Each user can leave one review per product with a rating from 1 to 5.
 
-## Корзина и заказы
+## Cart and orders
 
-- `GET /api/cart`
-- `POST /api/cart/items`
-- `POST /api/cart/items/{productId}/decrement` — убрать одну единицу
-- `DELETE /api/cart/items/{productId}` — убрать всю позицию
-- `POST /api/orders`
-- `GET /api/orders`
+All cart and order endpoints require a session and operate on the signed-in user's data.
 
-Все endpoints корзины, заказов и изменения отзывов требуют cookie-аутентификации.
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/cart` | Read the cart, including product names and prices. |
+| POST | `/api/cart/items` | Add `quantity` units of `productId`. |
+| POST | `/api/cart/items/{productId}/decrement` | Remove one unit. |
+| DELETE | `/api/cart/items/{productId}` | Remove the entire cart line. |
+| POST | `/api/orders` | Create an order at current prices and clear the cart. |
+| GET | `/api/orders` | Read order history, newest first. |

@@ -1,35 +1,45 @@
-# Markket — архитектура и результаты проверки
+# Markket architecture
 
-## Где находятся правила
+[Project overview](README.md) · [Development guide](docs/DEVELOPMENT.md) · [HTTP API](docs/API.md)
 
-| Область | Код | Гарантия |
+## Responsibilities
+
+| Area | Implementation | Behavior |
 | --- | --- | --- |
-| Корзина и оформление | [CartService](Services/CartService.cs) | Все операции записи для одного покупателя выполняются последовательно в PostgreSQL. |
-| Регистрация | [RegistrationCodes](Services/RegistrationCodes.cs), [RegistrationController](Controllers/RegistrationController.cs) | Redis ограничивает отправку и число попыток. Уникальные индексы PostgreSQL защищают от одновременной регистрации одного аккаунта. |
-| Сеанс | [UserSession](Services/UserSession.cs), [LoginController](Controllers/LoginController.cs) | Вход и регистрация создают одинаковые claims. После перезагрузки клиент запрашивает текущего пользователя по cookie. |
-| Каталог | [CatalogQueries](Data/CatalogQueries.cs) | Фильтры применяются до пагинации. Количество и средняя оценка учитывают все отзывы. |
-| Изображения | [ImageStorageService](Services/ImageStorageService.cs), [ProductsController](Controllers/ProductsController.cs) | При замене проверяется исходный URL. Предыдущий файл удаляется после записи в БД. |
-| Клиент | [usePagedList](frontend/src/hooks/usePagedList.js), [usePurchases](frontend/src/hooks/usePurchases.js) | При изменении фильтра предыдущий запрос отменяется. Корзина получает имена и цены независимо от страницы каталога. |
+| Cart and checkout | [CartService](Services/CartService.cs) | PostgreSQL serializes writes for each buyer. |
+| Registration | [RegistrationCodes](Services/RegistrationCodes.cs), [RegistrationController](Controllers/RegistrationController.cs) | Redis limits code requests and verification attempts. Unique PostgreSQL indexes prevent duplicate accounts during concurrent requests. |
+| Sessions | [UserSession](Services/UserSession.cs), [LoginController](Controllers/LoginController.cs) | Login and registration issue the same claims. The browser restores the current account through the session cookie. |
+| Catalog | [CatalogQueries](Data/CatalogQueries.cs) | Filters run before pagination. Rating summaries include all reviews for each product. |
+| Images | [ImageStorageService](Services/ImageStorageService.cs), [ProductsController](Controllers/ProductsController.cs) | EF Core checks the original URL during replacement. The server removes the old file after saving the database change. |
+| Client | [usePagedList](frontend/src/hooks/usePagedList.js), [usePurchases](frontend/src/hooks/usePurchases.js) | Filter changes cancel stale requests. Cart lines include names and prices independently of the visible catalog page. |
 
-## Воспроизведённые ошибки и исправления
+## Design decisions and regression tests
 
-До изменений первые три сценария из [интеграционных тестов](tests/marketplace.test.mjs) падали.
+### One transaction per cart change
 
-1. Второй товар в существующей корзине вызывал HTTP 500. У новой позиции уже был GUID, а EF отслеживал корзину. Теперь сервис явно добавляет позицию через `CartItems.Add`.
-2. Одновременные запросы могли создавать несколько корзин или перезаписывать количество. Транзакция блокирует строку покупателя через `FOR NO KEY UPDATE` до чтения корзины. Строка есть даже до первого добавления. Другие покупатели меняют свои корзины независимо. Новые обработчики записи должны использовать тот же порядок блокировок.
-3. Занятое имя расходовало токен регистрации. Теперь токен удаляется после сохранения пользователя. При конфликте имени его можно использовать повторно до истечения срока. Если Redis недоступен после записи, уникальность email предотвращает создание второго аккаунта.
+Concurrent requests previously created duplicate carts or lost quantity updates. Each writer now locks the buyer's row with `FOR NO KEY UPDATE` before reading the cart. That row exists even before the first item is added. Buyers can still modify different carts independently. Future cart writers must acquire locks in the same order.
 
-Клиент раньше уменьшал количество удалением позиции и повторным добавлением. Сбой второго запроса приводил к потере позиции. Теперь это одна транзакция. Заказ сохраняет название и цену на момент оформления, а очистка корзины выполняется в той же транзакции. Удаление товара не стирает историю покупок.
+A second product in a tracked cart previously caused an HTTP 500 because the new line already had a GUID. The service now marks it as a new entity using `CartItems.Add`. Decrementing a quantity also uses one request, so a failed second request can no longer remove an entire line.
 
-Раньше каталог запрашивал до 100 отдельных сводок рейтинга и ограничивал поиск первой страницей. Теперь на страницу нужен один HTTP-запрос. EF выполняет подсчёт товаров и выборку страницы с агрегатами. При ошибке загрузки фотографии после создания товара форма переходит к редактированию уже созданной записи.
+Checkout snapshots each product's name and current price, saves the order and clears the cart in the same transaction. Deleting a listing later leaves order history intact. The [integration suite](tests/marketplace.test.mjs) covers concurrent updates, double checkout and adding items after checkout.
 
-## Что остаётся проверить перед эксплуатацией
+### Registration across Redis and PostgreSQL
 
-| Приоритет | Риск | Следующее действие |
+A username conflict used to consume the registration ticket. The API now deletes the ticket after committing the user. A buyer or seller can choose a different name while the ticket remains valid. If Redis is unavailable after the commit, the unique email index prevents a second account from being created.
+
+### Catalog and listing updates
+
+The client previously requested up to 100 separate rating summaries and searched only the first page. A catalog page now takes one HTTP request. EF Core counts matching products and fetches the requested page with rating aggregates.
+
+Listing creation and image upload are separate operations. If an upload fails after creation, the seller form switches to editing the saved listing so that retrying the upload does not create a duplicate product.
+
+## Deployment considerations
+
+| Priority | Risk | Follow-up |
 | --- | --- | --- |
-| Высокий | Старые аккаунты могут совпасть после приведения к нижнему регистру. Миграции выполняются при каждом запуске приложения. | Выполнить [проверку дубликатов](docs/DEVELOPMENT.md#перед-обновлением-существующей-базы). При нескольких экземплярах вынести обновление схемы в отдельный этап развёртывания. |
-| Высокий | Между отображением корзины и оформлением продавец может изменить цену. Заказ использует текущую цену из БД. | Согласовать правило подтверждения изменившейся суммы. Для фиксации цены потребуется версия корзины или проверка ожидаемой суммы на сервере. |
-| Высокий | Вход и рассылка кодов на разные адреса не имеют общего ограничения частоты. Роль в cookie может оставаться прежней до обновления сеанса. | Перед публичным запуском настроить лимиты на уровне приложения или прокси и определить правила отзыва сеансов. |
-| Средний | Изображения проверяются по размеру и сигнатуре. Файловая система и PostgreSQL не разделяют транзакцию. После аварии могут остаться файлы без привязки. | Проверять декодирование и размеры изображения. Для нескольких экземпляров использовать общее хранилище и сверку с БД. |
-| Средний | История заказов загружается целиком. Поиск подстроки через ILIKE может замедлиться на большом каталоге. | Добавить пагинацию истории с учётом существующих клиентов. Измерить планы запросов на реальных объёмах. |
-| Средний | `/health` подтверждает только работу процесса. Настоящая доставка SMTP и отказоустойчивость под нагрузкой не проверены. | Добавить отдельную проверку готовности зависимостей и испытать сбои во внешнем окружении. |
+| High | Existing accounts may differ only in letter case. The API applies migrations at startup. | [Check for duplicate accounts](docs/DEVELOPMENT.md#upgrading-an-existing-database) before upgrading. Run migrations in a dedicated deployment step when hosting multiple API instances. |
+| High | A seller can change the price between cart display and checkout. The order uses the price at checkout. | Decide when buyers must confirm a changed total. The server could compare an expected total or validate a cart version. |
+| High | Login and code requests across different addresses lack a shared rate limit. A cookie may retain an old role. | Configure application or proxy limits and define a session revocation policy before public deployment. |
+| Medium | Upload checks cover size and signature. File operations and database writes can fail independently and leave orphaned images. | Validate image decoding and dimensions. For multiple instances, use shared storage and reconcile files with database records. |
+| Medium | Order history loads in full. Substring matching with `ILIKE` may become expensive as the catalog grows. | Introduce backward-compatible history pagination and measure query plans at realistic data volumes. |
+| Medium | `/health` checks process liveness. Live SMTP delivery and resilience under load remain unverified. | Add dependency readiness checks and exercise external failures in a staging environment. |
