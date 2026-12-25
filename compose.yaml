@@ -1,0 +1,45 @@
+# Local demo only. The database and Redis are private to this Compose project.
+services:
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:${MARKKET_PORT:-8080}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      Demo__Enabled: "${MARKKET_DEMO:-true}"
+      ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=marketplace;Username=marketplace;Password=${POSTGRES_PASSWORD:-markket-local-only}"
+      ConnectionStrings__Redis: "redis:6379"
+    volumes:
+      - uploads:/app/wwwroot/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: marketplace
+      POSTGRES_USER: marketplace
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-markket-local-only}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U marketplace -d marketplace"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  postgres-data:
+  uploads:

@@ -1,0 +1,98 @@
+name: Markket CI and release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, Backend, master]
+    tags: ['v*']
+  pull_request:
+    branches: [main, Backend, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Get code
+        uses: actions/checkout@v6
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore Markket.csproj
+
+      - name: Build
+        run: dotnet build Markket.csproj -c Release --no-restore --no-incremental -warnaserror
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build and lint frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint -- --deny-warnings
+          npm run build
+
+      - name: Integration tests
+        run: bash tests/integration.sh --no-build
+
+      - name: Package frontend, API and source
+        run: bash scripts/release.sh
+
+      - name: Smoke test the downloaded ZIP
+        run: bash tests/release.sh
+
+      - name: Save full-stack bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Markket
+          path: release/Markket.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download tested bundle
+        uses: actions/download-artifact@v5
+        with:
+          name: Markket
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > "$RUNNER_TEMP/markket-notes.md" <<'EOF'
+          **[Скачать Markket.zip](https://github.com/iptmaz7/MarketPlace/releases/latest/download/Markket.zip)** — готовое приложение и исходный код.
+
+          Распакуйте архив. Откройте папку с `compose.yaml` и запустите Docker Compose.
+
+          ```bash
+          docker compose up -d --build
+          ```
+
+          Откройте [магазин](http://localhost:8080) или [Swagger UI](http://localhost:8080/swagger).
+          Демоаккаунты — `buyer@markket.test` и `seller@markket.test`. Пароль для обоих — `MarkketDemo!`.
+
+          **English** · Download Markket.zip, extract it and run the command above. The bundle includes the React app, ASP.NET Core API and source code. Only Docker Compose is required for local use.
+          EOF
+          gh release create "$GITHUB_REF_NAME" Markket.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Markket $GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/markket-notes.md"

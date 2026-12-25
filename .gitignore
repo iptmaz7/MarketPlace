@@ -1,0 +1,22 @@
+**/bin/
+**/obj/
+.vs/
+.vscode/
+.idea/
+.env
+*.user
+*.suo
+publish/
+wwwroot/uploads/
+
+# Local configuration, tools and generated release files
+.env.*
+!.env.example
+*.log
+*.pfx
+*.pem
+*.key
+.DS_Store
+/app/
+/release/
+/compose.override.yaml
